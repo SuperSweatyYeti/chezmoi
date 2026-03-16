@@ -53,6 +53,20 @@ var helps = map[string]*help{
 			"x",
 		),
 	},
+	"add-folder": {
+		longHelp: "" +
+			"  Register destDir as a watched folder. chezmoi status and chezmoi diff will\n" +
+			"  report any files under destDir that are not yet in the source state, using\n" +
+			"  the '??' prefix. Use chezmoi re-add-folder to add those files to the source\n" +
+			"  state.\n" +
+			"\n" +
+			"  The path is expanded (~ is replaced with the home directory) and resolved to\n" +
+			"  an absolute path. The path must exist and be a directory. Duplicate\n" +
+			"  registrations are silently ignored.",
+		example: "" +
+			"  chezmoi add-folder ~/.config/myapp\n" +
+			"  chezmoi add-folder ~/.ssh",
+	},
 	"age": {
 		longHelp: "" +
 			"  Interact with age's passphrase-based encryption.",
@@ -713,6 +727,14 @@ var helps = map[string]*help{
 			"r",
 			"x",
 		),
+	},
+	"re-add-folder": {
+		longHelp: "" +
+			"  Add all unmanaged files found under watched folders (registered with\n" +
+			"  chezmoi add-folder) to the source state. Ignore rules from .chezmoiignore\n" +
+			"  are respected.",
+		example: "" +
+			"  chezmoi re-add-folder",
 	},
 	"remove": {
 		longHelp: "" +

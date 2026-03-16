@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"chezmoi.io/chezmoi/internal/chezmoi"
@@ -51,12 +54,37 @@ func (c *Config) newDiffCmd() *cobra.Command {
 }
 
 func (c *Config) runDiffCmd(cmd *cobra.Command, args []string) (err error) {
-	return c.applyArgs(cmd.Context(), c.destSystem, c.DestDirAbsPath, args, applyArgsOptions{
+	if err := c.applyArgs(cmd.Context(), c.destSystem, c.DestDirAbsPath, args, applyArgsOptions{
 		cmd:        cmd,
 		filter:     chezmoi.NewEntryTypeFilter(c.Diff.include.Bits(), c.Diff.Exclude.Bits()),
 		init:       c.Diff.init,
 		parentDirs: c.Diff.parentDirs,
 		recursive:  c.Diff.recursive,
 		umask:      c.Umask,
-	})
+	}); err != nil {
+		return err
+	}
+
+	// Report unmanaged files found under watched folders.
+	if c.sourceState != nil && len(args) == 0 {
+		unmanaged, unmanagedErr := c.unmanagedInWatchedFolders(c.sourceState)
+		if unmanagedErr != nil {
+			return unmanagedErr
+		}
+		if len(unmanaged) > 0 {
+			builder := strings.Builder{}
+			for _, absPath := range unmanaged {
+				relPath, trimErr := absPath.TrimDirPrefix(c.DestDirAbsPath)
+				if trimErr != nil {
+					return trimErr
+				}
+				fmt.Fprintf(&builder, "?? %s\n", relPath)
+			}
+			if writeErr := c.writeOutputString(builder.String(), 0o666); writeErr != nil {
+				return writeErr
+			}
+		}
+	}
+
+	return nil
 }

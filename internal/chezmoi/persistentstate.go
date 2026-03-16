@@ -7,6 +7,9 @@ var (
 	// EntryStateBucket is the bucket for recording the entry states.
 	EntryStateBucket = []byte("entryState")
 
+	// WatchedFoldersBucket is the bucket for recording watched folder paths.
+	WatchedFoldersBucket = []byte("watchedFolders")
+
 	// GitRepoExternalStateBucket is the bucket for recording the state of commands
 	// that modify directories.
 	GitRepoExternalStateBucket = []byte("gitRepoExternalState")
