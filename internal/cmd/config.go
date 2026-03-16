@@ -235,7 +235,9 @@ type Config struct {
 	mergeAll        mergeAllCmdConfig
 	ssh             sshCmdConfig
 	purge           purgeCmdConfig
+	addFolder       addFolderCmdConfig
 	reAdd           reAddCmdConfig
+	reAddFolder     reAddFolderCmdConfig
 	secret          secretCmdConfig
 	state           stateCmdConfig
 	unmanaged       unmanagedCmdConfig
@@ -1929,6 +1931,7 @@ func (c *Config) newRootCmd() (*cobra.Command, error) {
 	rootCmd.SetHelpCommand(c.newHelpCmd())
 	for _, cmd := range []*cobra.Command{
 		c.newAddCmd(),
+		c.newAddFolderCmd(),
 		c.newAgeCmd(),
 		c.newAgeKeygenCmd(),
 		c.newApplyCmd(),
@@ -1966,6 +1969,7 @@ func (c *Config) newRootCmd() (*cobra.Command, error) {
 		c.newMergeAllCmd(),
 		c.newPurgeCmd(),
 		c.newReAddCmd(),
+		c.newReAddFolderCmd(),
 		c.newRemoveCmd(),
 		c.newSSHCmd(),
 		c.newSecretCmd(),
@@ -3117,6 +3121,97 @@ func (c *Config) writePaths(paths []string, options writePathsOptions) error {
 // writeOutputString writes data to the configured output.
 func (c *Config) writeOutputString(data string, perm fs.FileMode) error {
 	return c.writeOutput([]byte(data), perm)
+}
+
+// watchedFolderAbsPaths returns the list of watched folder absolute paths
+// stored in the persistent state, in sorted order.
+func (c *Config) watchedFolderAbsPaths() ([]chezmoi.AbsPath, error) {
+	var absPaths []chezmoi.AbsPath
+	if err := c.persistentState.ForEach(chezmoi.WatchedFoldersBucket, func(k, v []byte) error {
+		absPaths = append(absPaths, chezmoi.NewAbsPath(string(k)))
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(absPaths, func(a, b chezmoi.AbsPath) int {
+		return strings.Compare(a.String(), b.String())
+	})
+	return absPaths, nil
+}
+
+// unmanagedInWatchedFolders returns the list of unmanaged file absolute paths
+// found under watched folders, respecting ignore rules.
+func (c *Config) unmanagedInWatchedFolders(sourceState *chezmoi.SourceState) ([]chezmoi.AbsPath, error) {
+	watchedFolders, err := c.watchedFolderAbsPaths()
+	if err != nil {
+		return nil, err
+	}
+	if len(watchedFolders) == 0 {
+		return nil, nil
+	}
+
+	var unmanagedAbsPaths []chezmoi.AbsPath
+	for _, watchedFolder := range watchedFolders {
+		unmanaged, walkErr := c.unmanagedInWatchedFolder(sourceState, watchedFolder)
+		if walkErr != nil {
+			return nil, walkErr
+		}
+		unmanagedAbsPaths = append(unmanagedAbsPaths, unmanaged...)
+	}
+	return unmanagedAbsPaths, nil
+}
+
+// unmanagedInWatchedFolder returns the list of unmanaged file absolute paths
+// found under a single watched folder, respecting ignore rules.
+func (c *Config) unmanagedInWatchedFolder(sourceState *chezmoi.SourceState, watchedFolder chezmoi.AbsPath) ([]chezmoi.AbsPath, error) {
+	var unmanagedAbsPaths []chezmoi.AbsPath
+	walkFunc := func(destAbsPath chezmoi.AbsPath, fileInfo fs.FileInfo, err error) error {
+		if err != nil {
+			c.errorf("%s: %v\n", destAbsPath, err)
+			if fileInfo == nil || fileInfo.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if destAbsPath == watchedFolder {
+			return nil
+		}
+		targetRelPath, trimErr := destAbsPath.TrimDirPrefix(c.DestDirAbsPath)
+		if trimErr != nil {
+			return trimErr
+		}
+		sourceStateEntry := sourceState.Get(targetRelPath)
+		managed := sourceStateEntry != nil
+		ignored := sourceState.Ignore(targetRelPath)
+		if fileInfo.IsDir() {
+			switch {
+			case !managed && ignored:
+				return fs.SkipDir
+			case !managed:
+				// Unmanaged directory under watched folder: recurse into it
+				// but also report it as unmanaged.
+				unmanagedAbsPaths = append(unmanagedAbsPaths, destAbsPath)
+				return nil
+			case ignored:
+				return fs.SkipDir
+			case sourceStateEntry != nil:
+				if external, ok := sourceStateEntry.Origin().(*chezmoi.External); ok {
+					if external.Type == chezmoi.ExternalTypeGitRepo {
+						return fs.SkipDir
+					}
+				}
+			}
+		} else if !managed && !ignored {
+			unmanagedAbsPaths = append(unmanagedAbsPaths, destAbsPath)
+		}
+		return nil
+	}
+	if walkErr := chezmoi.Walk(c.destSystem, watchedFolder, walkFunc); walkErr != nil {
+		if !errors.Is(walkErr, fs.ErrNotExist) {
+			return nil, walkErr
+		}
+	}
+	return unmanagedAbsPaths, nil
 }
 
 func newConfigFile(bds *xdg.BaseDirectorySpecification) ConfigFile {

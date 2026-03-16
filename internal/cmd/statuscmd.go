@@ -97,6 +97,31 @@ func (c *Config) runStatusCmd(cmd *cobra.Command, args []string) error {
 	}); err != nil {
 		return err
 	}
+
+	// Report unmanaged files found under watched folders.
+	if c.sourceState != nil && len(args) == 0 {
+		unmanaged, err := c.unmanagedInWatchedFolders(c.sourceState)
+		if err != nil {
+			return err
+		}
+		for _, absPath := range unmanaged {
+			var path string
+			switch pathStyle := c.Status.PathStyle.String(); pathStyle {
+			case pathStyleAbsolute:
+				path = absPath.String()
+			case pathStyleRelative:
+				relPath, relErr := absPath.TrimDirPrefix(c.DestDirAbsPath)
+				if relErr != nil {
+					return relErr
+				}
+				path = relPath.String()
+			default:
+				return fmt.Errorf("%s: invalid path style", pathStyle)
+			}
+			fmt.Fprintf(&builder, "?? %s\n", path)
+		}
+	}
+
 	return c.writeOutputString(builder.String(), 0o666)
 }
 
